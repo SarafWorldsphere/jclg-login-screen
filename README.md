@@ -1,11 +1,11 @@
 # JCLG Initial Login
 
-Initial-login-only implementation for JCLG: Google Identity Services sign-in, direct Twilio SMS OTP, session creation, and database-backed role selection.
+Initial-login-only implementation for JCLG: Google Identity Services sign-in, Nimbus SMS OTP, session creation, and database-backed role selection.
 
 ## Local setup
 
 1. Create a dedicated PostgreSQL database for this module named `jclg_initial_login_local` on your local machine. Do not reuse or point this module at the AI Student Analysis database. For AWS RDS, set `DATABASE_URL` to the RDS PostgreSQL endpoint for this module only, for example `postgresql+psycopg://USER:PASSWORD@RDS_ENDPOINT:5432/jclg_initial_login_local?sslmode=require`. The endpoint, username, password, and security-group access are deployment secrets and are not available to embed in this project.
-2. In `backend`, create `.env` from `.env.example` and set the database URL, Google Client ID, Twilio Account SID/Auth Token/sender phone number, and a random `SESSION_SECRET`.
+2. In `backend`, create `.env` from `.env.example` and set the database URL, Google Client ID, Nimbus SMS API credentials and approved sender/entity/template IDs, and a random `SESSION_SECRET`.
 3. In Google Cloud, create a **Web application** OAuth Client ID. Add `http://127.0.0.1:15000` and `http://localhost:15000` under Authorized JavaScript origins, configure the OAuth consent screen, and add your Google account as a test user. Google Identity Services uses the Client ID in the browser; no Google Client Secret is required.
 4. Confirm the Client ID in `backend/.env` belongs to that Web application. If Google shows `Error 401: invalid_client` or `The given client ID is not found`, the ID must be replaced by the Google project administrator; code changes cannot repair a deleted or wrong-project Client ID.
 
@@ -30,4 +30,4 @@ Initial-login-only implementation for JCLG: Google Identity Services sign-in, di
 
 6. Open `http://127.0.0.1:15000`.
 
-Google and Twilio secrets are never stored in the frontend or committed to Git. The supplied personal email and mobile number are test inputs only; enter them at runtime when testing. Direct SMS OTP uses `TWILIO_PHONE_NUMBER` as the approved sender and stores only a hash of the OTP in `jclg_login_otp`. For deployment, set `DATABASE_URL` to the RDS endpoint with `sslmode=require`, allow the deployment host in the RDS security group, set `FRONTEND_PUBLIC_URL` to the deployed HTTPS URL, and run the API on `16000` and frontend on `15000`.
+Google and Nimbus secrets are never stored in the frontend or committed to Git. The supplied personal email and mobile number are test inputs only; enter them at runtime when testing. Nimbus sends OTPs using the configured approved sender, entity, and template IDs; the application stores only a hash of the OTP in `jclg_login_otp`. For deployment, set `DATABASE_URL` to the RDS endpoint with `sslmode=require`, allow the deployment host in the RDS security group, set `FRONTEND_PUBLIC_URL` to the deployed HTTPS URL, and run the API on `16000` and frontend on `15000`.

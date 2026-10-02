@@ -12,7 +12,6 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import create_engine, text
-from twilio.rest import Client as TwilioClient
 
 load_dotenv(Path(__file__).with_name(".env"))
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -22,6 +21,7 @@ SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 SESSION_DURATION_MINUTES = int(os.getenv("SESSION_DURATION_MINUTES", "30"))
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_SCOPES = os.getenv("GOOGLE_SCOPES", "openid email profile")
+NIMBUS_API_URL = os.getenv("NIMBUS_API_URL", "https://nimbusit.biz/api/SmsApi/SendSingleApi")
 AUTO_ASSIGN_ROLE_CODES = [code.strip().upper() for code in os.getenv("AUTO_ASSIGN_ROLE_CODES", "ADMIN,PRINCIPAL,FACULTY,STUDENT,PARENT").split(",") if code.strip()]
 ALLOWED_FRONTEND_ORIGINS = [FRONTEND_PUBLIC_URL]
 if FRONTEND_PUBLIC_URL == "http://127.0.0.1:15000":
@@ -86,6 +86,31 @@ def client_ip(request):
 
 def otp_hash(session_id, code):
     return hashlib.sha256(f"{SESSION_SECRET}:{session_id}:{code}".encode()).hexdigest()
+
+def send_nimbus_otp(phone, code, expiry_minutes):
+    credentials = {
+        "UserID": os.getenv("NIMBUS_USER_ID"),
+        "Password": os.getenv("NIMBUS_PASSWORD"),
+        "SenderID": os.getenv("NIMBUS_SENDER_ID"),
+        "EntityID": os.getenv("NIMBUS_ENTITY_ID"),
+        "TemplateID": os.getenv("NIMBUS_TEMPLATE_ID"),
+    }
+    if not all(credentials.values()):
+        raise HTTPException(503, "Nimbus SMS credentials are not configured")
+    message = (
+        f"Your mobile verification OTP is {code} for Junior College. "
+        f"It is valid for {expiry_minutes} minutes. Do not share this OTP "
+        "with anyone.\n- SARAF WORLDSPHERE AI SERVICES"
+    )
+    try:
+        response = httpx.get(
+            NIMBUS_API_URL,
+            params={**credentials, "Phno": phone.removeprefix("+91"), "Msg": message},
+            timeout=15,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Unable to send OTP through Nimbus") from exc
 
 @app.on_event("startup")
 def initialize_schema():
@@ -158,17 +183,6 @@ def request_otp(request: Request, payload: PhoneRequest):
     if not SESSION_SECRET:
         raise HTTPException(503, "SESSION_SECRET is not configured")
 
-    account_sid = os.getenv("TWILIO_ACCOUNT_SID")
-    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
-    from_number = os.getenv("TWILIO_PHONE_NUMBER")
-
-    if not all((account_sid, auth_token, from_number)):
-        raise HTTPException(
-            503,
-            "Twilio Account SID, Auth Token, and phone number are not configured"
-        )
-
-    # Find the JCLG user by mobile number
     with require_db().begin() as db:
         user = db.execute(
             text("""
@@ -226,33 +240,12 @@ def request_otp(request: Request, payload: PhoneRequest):
 
     # Generate OTP
     code = f"{secrets.randbelow(1000000):06d}"
+    otp_expiry_minutes = int(os.getenv("OTP_EXPIRY_MINUTES", "10"))
+    otp_expiry = datetime.now(timezone.utc) + timedelta(minutes=otp_expiry_minutes)
 
-    otp_expiry_minutes = int(
-        os.getenv("OTP_EXPIRY_MINUTES", "5")
-    )
-
-    otp_expiry = datetime.now(timezone.utc) + timedelta(
-        minutes=otp_expiry_minutes
-    )
-
-    # Send OTP through Twilio
     try:
-        TwilioClient(
-            account_sid,
-            auth_token
-        ).messages.create(
-            to=payload.phone,
-            from_=from_number,
-            body=(
-                f"JCLG verification code: {code}. "
-                f"It expires in {otp_expiry_minutes} minutes."
-            )
-        )
-
-    except Exception as exc:
-        print("TWILIO OTP ERROR:", repr(exc))
-
-        # Remove the temporary session if SMS failed
+        send_nimbus_otp(payload.phone, code, otp_expiry_minutes)
+    except HTTPException:
         with require_db().begin() as db:
             db.execute(
                 text("""
@@ -263,11 +256,7 @@ def request_otp(request: Request, payload: PhoneRequest):
                 """),
                 {"session_id": session_id}
             )
-
-        raise HTTPException(
-            502,
-            f"Unable to send OTP: {exc}"
-        ) from exc
+        raise
 
     # Store OTP
     with require_db().begin() as db:
